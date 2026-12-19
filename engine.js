@@ -532,10 +532,377 @@ cfg(GorillaRow, { key: "gorilla_row", name: "Gorilla row", UPRIGHT: 35 });
 class DesenvolvimentoBarra extends Desenvolvimento {}
 cfg(DesenvolvimentoBarra, { key: "desenvolvimento_barra", name: "Desenvolvimento com barra" });
 
+// ---------------------------------------------------------------- CrossFit (julgado como nas competições)
+// Porte de gymform/crossfit.py. Repetição válida = 10; "no rep" = falha com penalidade 10 (nota 0) e o motivo;
+// dicas de técnica entram com penalidade 0 e a repetição continua valendo.
+const NO = (msg, code) => new Fault(10, msg, code);
+const TIP = (msg, code) => new Fault(0, msg, code);
+const firstMin = (frames, k) => frames.reduce((b, f) => (f[k] < b[k] ? f : b));
+function cfTorso(pose) {
+  const p = i => pose.xy[i];
+  return Math.max(dist(mid(p(P.L_SHOULDER), p(P.R_SHOULDER)), mid(p(P.L_HIP), p(P.R_HIP))), 1e-6);
+}
+function chinY(pose) {
+  const mouth = (pose.xy[9][1] + pose.xy[10][1]) / 2;
+  return mouth + (mouth - pose.xy[P.NOSE][1]);
+}
+function cfCommon(pose) {
+  const p = i => pose.xy[i];
+  const ls = p(P.L_SHOULDER), rs = p(P.R_SHOULDER), lw = p(P.L_WRIST), rw = p(P.R_WRIST);
+  const torso = cfTorso(pose), shY = (ls[1] + rs[1]) / 2;
+  return {
+    knee: (angle(p(P.L_HIP), p(P.L_KNEE), p(P.L_ANKLE)) + angle(p(P.R_HIP), p(P.R_KNEE), p(P.R_ANKLE))) / 2,
+    lean: angleFromVertical(mid(ls, rs), mid(p(P.L_HIP), p(P.R_HIP))),
+    elbow_l: angle(ls, p(P.L_ELBOW), lw), elbow_r: angle(rs, p(P.R_ELBOW), rw),
+    wr_l: (lw[1] - shY) / torso, wr_r: (rw[1] - shY) / torso,
+    over_l: lw[1] < p(P.NOSE)[1] ? 1 : 0, over_r: rw[1] < p(P.NOSE)[1] ? 1 : 0,
+    torso,
+  };
+}
+const LEGS_EXT = 0.93;
+const extended = (f, knee = 160, lean = 25) => f.knee >= knee && f.lean <= lean && (f.legs ?? 1) >= LEGS_EXT;
+function lockedOverhead(f, side = null, elbow = 158, high = -0.75) {
+  return (side == null ? ["l", "r"] : [side]).every(s => f[`elbow_${s}`] >= elbow && f[`over_${s}`] > 0.5 && f[`wr_${s}`] <= high);
+}
+const CF_BASE = { judge: true, status: "beta", ignoreLabel: "Movimento incompleto: nem chegou a ser uma tentativa" };
+class CFExercise extends Exercise {}
+cfg(CFExercise, CF_BASE);
+
+// agachamentos
+class CFSquat extends Agachamento {
+  metrics(pose) { return { ...super.metrics(pose), ...cfCommon(pose) }; }
+  visible(pose) { return Math.min(...[P.L_HIP, P.R_HIP, P.L_KNEE, P.R_KNEE, P.L_ANKLE, P.R_ANKLE].map(i => pose.vis[i])) > 0.4; }
+  liveCheck() { return null; }
+  squatFaults(frames, ctx) {
+    const f = [];
+    const depth = minOf(frames, "s"), top = maxOf(frames, "s"), kneeTop = maxOf(frames, "knee");
+    const kneeRatio = median(bottom(frames).map(b => b.knee_ratio));
+    ctx.last_metrics = { profundidade: depth, alto: top, joelho_alto: kneeTop, joelhos: kneeRatio };
+    if (depth > this.DEPTH_CF) f.push(NO("No rep: o quadril não passou abaixo do joelho", "cf_profundidade"));
+    if (top < this.TOP || kneeTop < 160) f.push(NO("No rep: faltou estender quadril e joelhos no alto", "cf_extensao"));
+    if (kneeRatio < this.VALGUS) f.push(TIP("Dica: joelhos entrando, empurre para fora", "tecnica_joelho"));
+    return f;
+  }
+  score(frames, ctx) { return this.squatFaults(frames, ctx); }
+}
+cfg(CFSquat, { ...CF_BASE, key: "cf_air_squat", name: "Air squat", camera: "frente ou lado", DEPTH_CF: 0.05, TOP: 0.95, closeDelay: 0.5 });
+class CFFrontSquat extends CFSquat {}
+cfg(CFFrontSquat, { key: "cf_front_squat", name: "Front squat" });
+class CFOverheadSquat extends CFSquat {
+  score(frames, ctx) {
+    const f = this.squatFaults(frames, ctx);
+    if (mean(frames.map(fr => (lockedOverhead(fr, null, 150) ? 1 : 0))) < 0.9)
+      f.push(NO("No rep: a barra tem que ficar travada acima da cabeça a repetição inteira", "cf_lockout"));
+    return f;
+  }
+}
+cfg(CFOverheadSquat, { key: "cf_overhead_squat", name: "Overhead squat" });
+class CFThruster extends CFSquat {
+  score(frames, ctx) {
+    const f = this.squatFaults(frames, ctx).filter(x => x.code !== "cf_extensao");
+    if (!frames.some(fr => lockedOverhead(fr) && extended(fr)))
+      f.push(NO("No rep: termine com braços, quadril e joelhos estendidos e a barra acima da cabeça", "cf_lockout"));
+    return f;
+  }
+}
+cfg(CFThruster, { key: "cf_thruster", name: "Thruster", closeDelay: 0.8 });
+class CFWallBall extends CFSquat {
+  score(frames, ctx) {
+    const f = this.squatFaults(frames, ctx).filter(x => x.code !== "cf_extensao");
+    if (!frames.some(fr => fr.over_l > 0.5 && fr.over_r > 0.5))
+      f.push(NO("No rep: a bola não foi lançada (mãos não passaram da cabeça)", "cf_lancamento"));
+    return f;
+  }
+}
+cfg(CFWallBall, { key: "cf_wall_ball", name: "Wall-ball", closeDelay: 0.7 });
+
+// levantamentos: sinal = altura da mão mais alta em relação ao ombro (troncos)
+class WristLift extends CFExercise {
+  constructor() { super(); this.legRef = 0; }
+  metrics(pose) {
+    const p = i => pose.xy[i];
+    const m = cfCommon(pose);
+    const leg = (p(P.L_ANKLE)[1] + p(P.R_ANKLE)[1]) / 2 - (p(P.L_HIP)[1] + p(P.R_HIP)[1]) / 2;
+    this.legRef = Math.max(leg, this.legRef * 0.9995);
+    m.legs = this.legRef > 1e-6 ? leg / this.legRef : 1;
+    m.wr = Math.min(m.wr_l, m.wr_r);
+    m.hand = m.wr_l <= m.wr_r ? "l" : "r";
+    const kn = (p(P.L_KNEE)[1] + p(P.R_KNEE)[1]) / 2, an = (p(P.L_ANKLE)[1] + p(P.R_ANKLE)[1]) / 2;
+    m.floor = Math.max(p(P.L_WRIST)[1], p(P.R_WRIST)[1]) >= (kn + an) / 2 ? 1 : 0;
+    return m;
+  }
+  signal(m) { return m.wr; }
+}
+cfg(WristLift, { required: [P.L_SHOULDER, P.R_SHOULDER, P.L_WRIST, P.R_WRIST, P.L_HIP, P.R_HIP] });
+class FromFloor extends WristLift {
+  constructor() { super(); this.touched = false; }
+  metrics(pose) { const m = super.metrics(pose); if (m.floor > 0.5) this.touched = true; return m; }
+  floorFault(msg) { const t = this.touched; this.touched = false; return t ? [] : [NO(msg, "cf_chao")]; }
+}
+class CFShoulderToOverhead extends WristLift {
+  score(frames, ctx) {
+    ctx.last_metrics = { mao_min: minOf(frames, "wr") };
+    return frames.some(fr => lockedOverhead(fr) && extended(fr)) ? []
+      : [NO("No rep: trave os braços acima da cabeça com quadril e joelhos estendidos", "cf_lockout")];
+  }
+}
+cfg(CFShoulderToOverhead, { key: "cf_s2oh", name: "Shoulder-to-overhead / jerk", camera: "frente ou lado", enter: -0.55, exit: -0.45, countMax: -0.80, minDur: 0.4 });
+class CFKettlebellSwing extends WristLift {
+  score(frames, ctx) {
+    ctx.last_metrics = { mao_min: minOf(frames, "wr") };
+    if (!frames.some(fr => lockedOverhead(fr, null, 150))) return [NO("No rep: o kettlebell tem que passar acima da cabeça com os braços estendidos", "cf_lockout")];
+    if (!frames.some(fr => lockedOverhead(fr, null, 150) && extended(fr))) return [NO("No rep: quadril e joelhos estendidos no alto", "cf_extensao")];
+    return [];
+  }
+}
+cfg(CFKettlebellSwing, { key: "cf_kb_swing", name: "Kettlebell swing americano", camera: "lado", enter: 0.40, exit: 0.60, countMax: 0.0, minDur: 0.4 });
+class CFDumbbellSnatch extends FromFloor {
+  constructor() { super(); this.lastHand = null; }
+  score(frames, ctx) {
+    const f = this.floorFault("No rep: o halter tem que tocar o chão (as duas pontas) antes de cada repetição");
+    const top = firstMin(frames, "wr"), hand = top.hand;
+    ctx.last_metrics = { mao_min: top.wr, braco: hand };
+    if (!frames.some(fr => lockedOverhead(fr, hand) && extended(fr))) f.push(NO("No rep: trave o braço acima da cabeça com quadril e joelhos estendidos", "cf_lockout"));
+    if (this.lastHand === hand) f.push(NO("No rep: alterne o braço a cada repetição", "cf_alternar"));
+    if (!f.length) this.lastHand = hand;
+    return f;
+  }
+}
+cfg(CFDumbbellSnatch, { key: "cf_db_snatch", name: "Dumbbell snatch", camera: "frente ou lado", enter: 0.60, exit: 0.90, countMax: -0.40, minDur: 0.4 });
+class CFClean extends FromFloor {
+  score(frames, ctx) {
+    const f = this.floorFault("No rep: a barra tem que sair do chão (hang clean não vale aqui)");
+    ctx.last_metrics = { mao_min: minOf(frames, "wr") };
+    if (!frames.some(fr => fr.wr_l <= this.RACK && fr.wr_r <= this.RACK && extended(fr)))
+      f.push(NO("No rep: termine em pé, quadril e joelhos estendidos, barra apoiada nos ombros", "cf_extensao"));
+    return f;
+  }
+}
+cfg(CFClean, { key: "cf_clean", name: "Clean", camera: "frente ou lado", enter: 0.70, exit: 0.90, countMax: 0.40, minDur: 0.4, RACK: 0.35 });
+class CFDeadlift extends Hinge {
+  metrics(pose) {
+    const m = super.metrics(pose);
+    const s = sidePts(pose, this.side);
+    const facing = sign(s.toe[0] - s.heel[0]) || 1;
+    m.sh_bar = (s.sh[0] - s.wr[0]) * facing / Math.max(dist(s.sh, s.hip), 1e-6);
+    return m;
+  }
+  score(frames, ctx) {
+    const f = [];
+    const hip = maxOf(frames, "s");
+    const top = frames.filter(fr => fr.s >= hip - 3);
+    const knee = maxOf(top, "knee"), shBar = minOf(top, "sh_bar");
+    ctx.last_metrics = { quadril_alto: hip, joelho_alto: knee, ombro_barra: shBar };
+    if (hip < this.LOCK || knee < this.LOCK) f.push(NO("No rep: estenda quadril e joelhos por completo no alto", "cf_extensao"));
+    if (shBar > 0.05) f.push(NO("No rep: no alto, ombros atrás da barra", "cf_ombros"));
+    return f;
+  }
+}
+cfg(CFDeadlift, { ...CF_BASE, key: "cf_deadlift", name: "Deadlift", enter: 145, exit: 152, countMax: 125, minDur: 0.3, closeDelay: 1.0, LOCK: 165 });
+
+// chão
+class CFBurpee extends CFExercise {
+  visible(pose) { return this.visibleIdx(pose, [P.L_SHOULDER, P.L_HIP, P.L_ANKLE], [P.R_SHOULDER, P.R_HIP, P.R_ANKLE]); }
+  metrics(pose) {
+    const s = sidePts(pose, this.chooseSide(pose));
+    const m = cfCommon(pose);
+    m.body = angleFromVertical(s.sh, s.ank);
+    const floor = Math.max(s.ank[1], s.toe[1], s.wr[1]);
+    m.hip_floor = (floor - s.hip[1]) / m.torso;
+    m.chest_floor = (floor - s.sh[1]) / m.torso;
+    return m;
+  }
+  signal(m) { return 90 - m.body; }
+  score(frames, ctx) {
+    const f = [];
+    const low = firstMin(frames, "s");
+    ctx.last_metrics = { quadril_chao: low.hip_floor, peito_chao: low.chest_floor };
+    const down = frames.filter(fr => fr.s <= low.s + 10);
+    if (!down.some(fr => fr.hip_floor <= this.FLOOR && fr.chest_floor <= this.FLOOR)) f.push(NO("No rep: peito e coxas têm que encostar no chão", "cf_chao"));
+    if (!frames.some(fr => extended(fr) && fr.over_l > 0.5 && fr.over_r > 0.5)) f.push(NO("No rep: termine em pé, quadril estendido, com as mãos acima da cabeça", "cf_extensao"));
+    return f;
+  }
+}
+cfg(CFBurpee, { key: "cf_burpee", name: "Burpee", camera: "lado", sideView: true, enter: 60, exit: 75, countMax: 25, minDur: 0.6, closeDelay: 0.8, FLOOR: 0.35 });
+class CFHandReleasePushUp extends CFExercise {
+  constructor() { super(); this.floorY = null; }
+  visible(pose) { return this.visibleIdx(pose, [P.L_SHOULDER, P.L_ELBOW, P.L_WRIST, P.L_HIP, P.L_ANKLE], [P.R_SHOULDER, P.R_ELBOW, P.R_WRIST, P.R_HIP, P.R_ANKLE]); }
+  metrics(pose) {
+    const s = sidePts(pose, this.chooseSide(pose));
+    const elbow = angle(s.sh, s.el, s.wr), body = angleFromVertical(s.sh, s.ank);
+    if (elbow >= this.LOCK && body > 50) this.floorY = this.floorY == null ? s.wr[1] : 0.9 * this.floorY + 0.1 * s.wr[1];
+    const floor = this.floorY != null ? this.floorY : s.wr[1];
+    const arm = Math.max(dist(s.sh, s.el), 1e-6), torso = Math.max(dist(s.sh, s.hip), 1e-6);
+    return { elbow, body, line: angle(s.sh, s.hip, s.ank), chest: (floor - s.sh[1]) / torso, release: (floor - s.wr[1]) / arm };
+  }
+  signal(m) { return m.body > 50 ? m.chest : 2.0; }
+  score(frames, ctx) {
+    const f = [];
+    const chest = minOf(frames, "chest"), release = maxOf(frames, "release");
+    ctx.last_metrics = { peito: chest, soltou: release };
+    if (chest > 0.30) f.push(NO("No rep: o peito tem que encostar no chão", "cf_peito"));
+    if (release < 0.15) f.push(NO("No rep: tire as duas mãos do chão embaixo", "cf_maos"));
+    if (maxOf(frames, "elbow") < this.LOCK) f.push(NO("No rep: comece e termine com os cotovelos travados", "cf_lockout"));
+    const lines = frames.filter(fr => fr.elbow > 120).map(fr => fr.line);
+    if (percentile(lines.length ? lines : [180], 10) < this.LINE) f.push(NO("No rep: corpo reto na subida (sem 'minhoca' e sem subir de joelho)", "cf_linha"));
+    return f;
+  }
+}
+cfg(CFHandReleasePushUp, { key: "cf_hrpu", name: "Hand-release push-up", camera: "lado", sideView: true, enter: 0.85, exit: 0.92, countMax: 0.80, minDur: 0.5, closeDelay: 0.4, LOCK: 158, LINE: 155 });
+class CFSitUp extends CFExercise {
+  constructor() { super(); this.handsDown = false; }
+  visible(pose) { return this.visibleIdx(pose, [P.L_SHOULDER, P.L_HIP, P.L_WRIST, P.L_ANKLE], [P.R_SHOULDER, P.R_HIP, P.R_WRIST, P.R_ANKLE]); }
+  metrics(pose) {
+    const s = sidePts(pose, this.chooseSide(pose));
+    const torso = Math.max(dist(s.sh, s.hip), 1e-6);
+    const lean = angleFromVertical(s.sh, s.hip);
+    const reach = dist(s.wr, s.toe) / torso;
+    const behind = (dist(s.wr, s.toe) - dist(s.sh, s.toe)) / torso;
+    if (lean >= 75 && behind > 0.3) this.handsDown = true;
+    return { lean, reach, behind };
+  }
+  signal(m) { return m.lean; }
+  score(frames, ctx) {
+    const f = [];
+    const reach = minOf(frames, "reach");
+    ctx.last_metrics = { mao_pe: reach, tronco_min: minOf(frames, "s") };
+    const hands = this.handsDown; this.handsDown = false;
+    if (reach > 0.5) f.push(NO("No rep: as mãos têm que tocar os pés", "cf_pes"));
+    if (!hands) f.push(NO("No rep: deite e toque o chão acima da cabeça antes de subir", "cf_deitar"));
+    return f;
+  }
+}
+cfg(CFSitUp, { key: "cf_situp", name: "Sit-up abmat", camera: "lado", sideView: true, enter: 70, exit: 80, countMax: 45, minDur: 0.5 });
+
+// barra
+class Bar extends CFExercise {
+  metrics(pose) {
+    const p = i => pose.xy[i];
+    const m = cfCommon(pose), torso = m.torso;
+    const bar = (p(P.L_WRIST)[1] + p(P.R_WRIST)[1]) / 2;
+    m.elbow = (m.elbow_l + m.elbow_r) / 2;
+    m.chin = (chinY(pose) - bar) / torso;
+    m.chest = ((p(P.L_SHOULDER)[1] + p(P.R_SHOULDER)[1]) / 2 - bar) / torso;
+    m.toes = (Math.max(p(P.L_FOOT)[1], p(P.R_FOOT)[1]) - bar) / torso;
+    m.k2e = Math.max(dist(p(P.L_KNEE), p(P.L_ELBOW)), dist(p(P.R_KNEE), p(P.R_ELBOW))) / torso;
+    m.knee_hip = ((p(P.L_KNEE)[1] + p(P.R_KNEE)[1]) - (p(P.L_HIP)[1] + p(P.R_HIP)[1])) / 2 / torso;
+    const sh = mid(p(P.L_SHOULDER), p(P.R_SHOULDER)), hp = mid(p(P.L_HIP), p(P.R_HIP)), an = mid(p(P.L_ANKLE), p(P.R_ANKLE));
+    m.pike = angle(sh, hp, an);
+    m.hipk = angle(sh, hp, mid(p(P.L_KNEE), p(P.R_KNEE)));
+    return m;
+  }
+}
+cfg(Bar, { camera: "frente ou lado", required: [P.L_SHOULDER, P.R_SHOULDER, P.L_ELBOW, P.R_ELBOW, P.L_WRIST, P.R_WRIST], HANG: 160 });
+class CFPullUp extends Bar {
+  signal(m) { return m.elbow; }
+  score(frames, ctx) {
+    const f = [];
+    const chin = minOf(frames, "chin"), pre = ctx.pre_max ?? 180;
+    ctx.last_metrics = { queixo: chin, braco_inicio: pre };
+    if (pre < this.HANG) f.push(NO("No rep: comece com os braços totalmente estendidos", "cf_estender"));
+    if (chin > 0) f.push(NO("No rep: o queixo não passou a barra", "cf_queixo"));
+    return f;
+  }
+}
+cfg(CFPullUp, { key: "cf_pullup", name: "Pull-up (queixo na barra)", enter: 140, exit: 150, countMax: 115, minDur: 0.5 });
+class CFChestToBar extends CFPullUp {
+  score(frames, ctx) {
+    const f = super.score(frames, ctx).filter(x => x.code !== "cf_queixo");
+    const chest = minOf(frames, "chest");
+    ctx.last_metrics.peito = chest;
+    if (chest > this.CHEST) f.push(NO("No rep: o peito não chegou na barra", "cf_peito"));
+    return f;
+  }
+}
+cfg(CFChestToBar, { key: "cf_c2b", name: "Chest-to-bar", CHEST: 0.02 });
+class CFToesToBar extends Bar {
+  signal(m) { return m.pike; }
+  score(frames, ctx) {
+    const toes = minOf(frames, "toes");
+    ctx.last_metrics = { pes_barra: toes };
+    return toes > this.TOES ? [NO("No rep: os dois pés têm que tocar a barra ao mesmo tempo", "cf_pes")] : [];
+  }
+}
+cfg(CFToesToBar, { key: "cf_t2b", name: "Toes-to-bar", enter: 150, exit: 160, countMax: 120, minDur: 0.4, TOES: 0.10 });
+class CFKneesToElbows extends CFToesToBar {
+  signal(m) { return m.hipk; }
+  score(frames, ctx) {
+    const k = minOf(frames, "k2e");
+    ctx.last_metrics = { joelho_cotovelo: k };
+    return k > this.K2E ? [NO("No rep: os joelhos têm que encostar nos cotovelos", "cf_joelhos")] : [];
+  }
+}
+cfg(CFKneesToElbows, { key: "cf_k2e", name: "Knees-to-elbows", K2E: 0.50 });
+class CFKneeRaise extends CFKneesToElbows {
+  score(frames, ctx) {
+    const k = minOf(frames, "knee_hip");
+    ctx.last_metrics = { joelho_quadril: k };
+    return k > 0 ? [NO("No rep: os joelhos têm que passar acima do quadril", "cf_joelhos")] : [];
+  }
+}
+cfg(CFKneeRaise, { key: "cf_knee_raise", name: "Hanging knee raise", enter: 155, exit: 165, countMax: 140 });
+
+// unilaterais
+class CFLunge extends CFExercise {
+  metrics(pose) {
+    const p = i => pose.xy[i];
+    const m = cfCommon(pose);
+    const lk = angle(p(P.L_HIP), p(P.L_KNEE), p(P.L_ANKLE)), rk = angle(p(P.R_HIP), p(P.R_KNEE), p(P.R_ANKLE));
+    const floor = Math.max(p(P.L_FOOT)[1], p(P.R_FOOT)[1], p(P.L_ANKLE)[1], p(P.R_ANKLE)[1]);
+    const shin = Math.max((dist(p(P.L_KNEE), p(P.L_ANKLE)) + dist(p(P.R_KNEE), p(P.R_ANKLE))) / 2, 1e-6);
+    const lowKnee = Math.max(p(P.L_KNEE)[1], p(P.R_KNEE)[1]);
+    return Object.assign(m, { knee_min: Math.min(lk, rk), knee_max: Math.max(lk, rk), knee_floor: (floor - lowKnee) / shin });
+  }
+  signal(m) { return m.knee_min; }
+  score(frames, ctx) {
+    const f = [];
+    const kf = minOf(frames, "knee_floor");
+    const top = Math.max(...frames.map(fr => Math.min(fr.knee_min, fr.knee_max)));
+    ctx.last_metrics = { joelho_chao: kf, joelhos_alto: top };
+    if (kf > this.KNEE_FLOOR) f.push(NO("No rep: o joelho de trás tem que tocar o chão", "cf_joelho_chao"));
+    if (top < 160 || !frames.some(fr => extended(fr, 160))) f.push(NO("No rep: fique em pé, quadril e joelhos estendidos", "cf_extensao"));
+    return f;
+  }
+}
+cfg(CFLunge, { key: "cf_lunge", name: "Lunge", camera: "lado", required: [P.L_HIP, P.R_HIP, P.L_KNEE, P.R_KNEE, P.L_ANKLE, P.R_ANKLE],
+  enter: 150, exit: 160, countMax: 125, minDur: 0.5, closeDelay: 0.5, KNEE_FLOOR: 0.30 });
+class CFPistol extends CFExercise {
+  metrics(pose) {
+    const p = i => pose.xy[i];
+    const m = cfCommon(pose);
+    const left = p(P.L_ANKLE)[1] >= p(P.R_ANKLE)[1];
+    const [hip, knee, ank, other] = left ? [P.L_HIP, P.L_KNEE, P.L_ANKLE, P.R_ANKLE] : [P.R_HIP, P.R_KNEE, P.R_ANKLE, P.L_ANKLE];
+    const shin = Math.max(dist(p(knee), p(ank)), 1e-6);
+    return Object.assign(m, { work: angle(p(hip), p(knee), p(ank)), hip_knee: (p(hip)[1] - p(knee)[1]) / shin, free: (p(ank)[1] - p(other)[1]) / shin });
+  }
+  signal(m) { return m.work; }
+  score(frames, ctx) {
+    const f = [];
+    const depth = maxOf(frames, "hip_knee");
+    const free = minOf(bottom(frames), "free");
+    ctx.last_metrics = { quadril_joelho: depth, pe_livre: free };
+    if (depth < -0.05) f.push(NO("No rep: o quadril tem que passar abaixo do joelho", "cf_profundidade"));
+    if (free < 0.10) f.push(NO("No rep: o pé livre não pode tocar o chão", "cf_pe_livre"));
+    if (!frames.some(fr => fr.work >= 165 && fr.lean <= 30)) f.push(NO("No rep: termine em pé, com quadril e joelho estendidos", "cf_extensao"));
+    return f;
+  }
+}
+cfg(CFPistol, { key: "cf_pistol", name: "Pistol", camera: "lado ou frente", required: [P.L_HIP, P.R_HIP, P.L_KNEE, P.R_KNEE, P.L_ANKLE, P.R_ANKLE],
+  enter: 145, exit: 158, countMax: 110, minDur: 0.6, closeDelay: 0.4 });
+
+export const CROSSFIT = [
+  CFSquat, CFFrontSquat, CFOverheadSquat, CFThruster, CFWallBall, CFShoulderToOverhead, CFKettlebellSwing,
+  CFDumbbellSnatch, CFClean, CFDeadlift, CFBurpee, CFHandReleasePushUp, CFSitUp, CFPullUp, CFChestToBar,
+  CFToesToBar, CFKneesToElbows, CFKneeRaise, CFLunge, CFPistol,
+].map(c => c.prototype.key);
+
 export const EXERCISES = Object.fromEntries([
   Agachamento, Terra, Stiff, Rosca, Afundo, Prancha, Flexao, Desenvolvimento, ElevacaoLateral, Remada,
   BarraFixa, Paralela, KettlebellSwing, Hiperextensao, AfundoBulgaro, Zercher, RoscaMartelo, RoscaScott,
   PendlayRow, GorillaRow, DesenvolvimentoBarra,
+  CFSquat, CFFrontSquat, CFOverheadSquat, CFThruster, CFWallBall, CFShoulderToOverhead, CFKettlebellSwing,
+  CFDumbbellSnatch, CFClean, CFDeadlift, CFBurpee, CFHandReleasePushUp, CFSitUp, CFPullUp, CFChestToBar,
+  CFToesToBar, CFKneesToElbows, CFKneeRaise, CFLunge, CFPistol,
 ].map(c => [c.prototype.key, c]));
 export const make = key => new EXERCISES[key]();
 
@@ -685,6 +1052,32 @@ export const CRITERIA = {
   kb_swing: [crit("Dobra no quadril", ["agachou"]), crit("Quadril estendido", ["travamento"]), crit("Tronco no alto", ["tronco"])],
   hiperextensao: [crit("Amplitude", ["amplitude"]), crit("Lombar no topo", ["hiper"])],
 };
+// CrossFit: um critério por padrão de movimento do juiz (verde = todas as reps passaram nesse ponto)
+const CF_DEPTH = crit("Quadril abaixo do joelho", ["cf_profundidade"]);
+const CF_EXT = crit("Extensão completa", ["cf_extensao"]);
+const CF_LOCK = crit("Braços travados no alto", ["cf_lockout"]);
+Object.assign(CRITERIA, {
+  cf_air_squat: [CF_DEPTH, CF_EXT],
+  cf_front_squat: [CF_DEPTH, CF_EXT],
+  cf_overhead_squat: [CF_DEPTH, CF_EXT, crit("Barra travada o tempo todo", ["cf_lockout"])],
+  cf_thruster: [CF_DEPTH, crit("Travado acima da cabeça", ["cf_lockout"])],
+  cf_wall_ball: [CF_DEPTH, crit("Lançamento", ["cf_lancamento"])],
+  cf_s2oh: [crit("Travado com pernas estendidas", ["cf_lockout"])],
+  cf_kb_swing: [crit("Acima da cabeça", ["cf_lockout"]), CF_EXT],
+  cf_db_snatch: [crit("Tocou o chão", ["cf_chao"]), CF_LOCK, crit("Alternou o braço", ["cf_alternar"])],
+  cf_clean: [crit("Saiu do chão", ["cf_chao"]), crit("Em pé com a barra no ombro", ["cf_extensao"])],
+  cf_deadlift: [CF_EXT, crit("Ombros atrás da barra", ["cf_ombros"])],
+  cf_burpee: [crit("Peito e coxas no chão", ["cf_chao"]), crit("Em pé, mãos acima da cabeça", ["cf_extensao"])],
+  cf_hrpu: [crit("Peito no chão", ["cf_peito"]), crit("Soltou as mãos", ["cf_maos"]), crit("Cotovelos travados", ["cf_lockout"]), crit("Corpo reto", ["cf_linha"])],
+  cf_situp: [crit("Mãos no chão atrás", ["cf_deitar"]), crit("Mãos nos pés", ["cf_pes"])],
+  cf_pullup: [crit("Braços estendidos embaixo", ["cf_estender"]), crit("Queixo acima da barra", ["cf_queixo"])],
+  cf_c2b: [crit("Braços estendidos embaixo", ["cf_estender"]), crit("Peito na barra", ["cf_peito"])],
+  cf_t2b: [crit("Pés na barra", ["cf_pes"])],
+  cf_k2e: [crit("Joelhos nos cotovelos", ["cf_joelhos"])],
+  cf_knee_raise: [crit("Joelhos acima do quadril", ["cf_joelhos"])],
+  cf_lunge: [crit("Joelho de trás no chão", ["cf_joelho_chao"]), CF_EXT],
+  cf_pistol: [CF_DEPTH, crit("Pé livre sem tocar", ["cf_pe_livre"]), CF_EXT],
+});
 for (const [k, base] of [["zercher", "agachamento"], ["rosca_martelo", "rosca"], ["pendlay", "remada"], ["gorilla_row", "remada"], ["desenvolvimento_barra", "desenvolvimento"]])
   CRITERIA[k] = CRITERIA[base];
 

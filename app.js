@@ -1,6 +1,6 @@
 // Treino ao vivo: câmera -> MediaPipe Pose (no próprio celular) -> motor do gym-form-model -> tela.
 // Nada sai do aparelho: o vídeo é processado no navegador.
-import { EXERCISES, make, Session, Detector, criteriaState, mainTip } from "./engine.js";
+import { EXERCISES, CROSSFIT, make, Session, Detector, criteriaState, mainTip } from "./engine.js";
 
 const MP_VERSION = "1.3.0";
 const LOCAL = new URLSearchParams(location.search).has("local");      // testes: arquivos servidos localmente
@@ -22,9 +22,16 @@ const GROUPS = [
   ["Pernas", ["agachamento", "zercher", "afundo", "bulgaro", "terra", "stiff", "kb_swing", "hiperextensao"]],
   ["Costas e braços", ["remada", "pendlay", "gorilla_row", "barra_fixa", "rosca", "rosca_martelo", "rosca_scott"]],
   ["Ombro, peito e core", ["desenvolvimento", "desenvolvimento_barra", "elevacao_lateral", "paralela", "flexao", "prancha"]],
+  ["CrossFit (juiz de competição)", CROSSFIT],
 ];
+// CrossFit: cada repetição é válida ou "no rep", como o juiz do Open; o número de reps é o de válidas
+const isJudge = () => !!(app.ex && app.ex.judge);
+const valid = r => r.score >= 10;
 $("pick").innerHTML = `<option value="auto">Automático (reconhece sozinho)</option>` +
   GROUPS.map(([g, ks]) => `<optgroup label="${g}">${ks.map(k => `<option value="${k}">${EXERCISES[k].prototype.name}</option>`).join("")}</optgroup>`).join("");
+// no-rep: motivo sem o prefixo "No rep: "
+const noRepWhy = r => { const f = r.faults.filter(x => x.penalty >= 10)[0]; if (!f) return ""; const m = f.message.replace(/^No rep:\s*/, ""); return m.charAt(0).toUpperCase() + m.slice(1); };
+const judgeTip = r => (valid(r) ? (r.faults.length ? r.faults[0].message : "Repetição válida") : noRepWhy(r));
 let facing = "environment";
 for (const b of $("facing").querySelectorAll("button")) b.onclick = () => {
   facing = b.dataset.v;
@@ -95,8 +102,16 @@ function endSet() {
   if (s && s.reps.length) {
     const tips = {};
     for (const r of s.reps) for (const f of r.faults) tips[f.message] = (tips[f.message] || 0) + f.penalty;
-    const top = Object.entries(tips).sort((a, b) => b[1] - a[1])[0];
+    let top = Object.entries(tips).sort((a, b) => b[1] - a[1])[0];
+    const judge = isJudge();
+    if (judge) {     // motivo de no rep mais comum
+      const why = {};
+      for (const r of s.reps) if (!valid(r)) why[noRepWhy(r)] = (why[noRepWhy(r)] || 0) + 1;
+      const w = Object.entries(why).sort((a, b) => b[1] - a[1])[0];
+      top = w ? [`No rep mais comum (${w[1]}x): ${w[0]}`] : null;
+    }
     const set = { key: app.key, name: app.ex.name, reps: s.reps.length, avg: s.average, scores: s.reps.map(r => r.score),
+      judge, valid: s.reps.filter(valid).length,
       crit: criteriaState(app.key, app.ex, {}, false, Infinity, s.reps), tip: top ? top[0] : "Série limpa: mantenha assim", when: Date.now() };
     app.sets.push(set);
     try { const h = JSON.parse(localStorage.getItem("sets") || "[]"); h.push(set); localStorage.setItem("sets", JSON.stringify(h.slice(-60))); } catch {}
@@ -142,8 +157,13 @@ function onRep(rep, t, replaying) {
   renderChips(); renderNums();
   if (!replaying) {
     beep(rep.score);
-    const tip = mainTip(rep);
-    say(rep.faults.length ? `${rep.index}. ${fmt(rep.score)}. ${tip.split(":")[0]}` : `${rep.index}. ${fmt(rep.score)}`);
+    if (isJudge()) {     // como o juiz: conta em voz alta só as válidas; no rep vem com o motivo
+      const n = app.session.reps.filter(valid).length;
+      say(valid(rep) ? String(n) : `No rep. ${noRepWhy(rep)}`, !valid(rep));
+    } else {
+      const tip = mainTip(rep);
+      say(rep.faults.length ? `${rep.index}. ${fmt(rep.score)}. ${tip.split(":")[0]}` : `${rep.index}. ${fmt(rep.score)}`);
+    }
   }
 }
 
@@ -214,10 +234,19 @@ function renderCrit(res) {
 }
 function renderChips() {
   const reps = app.session ? app.session.reps : [];
-  $("chips").innerHTML = reps.slice(-14).map(r => `<span class="chip" style="background:${scoreColor(r.score)}">${fmt(r.score)}</span>`).join("");
+  $("chips").innerHTML = reps.slice(-14).map(r => isJudge()
+    ? `<span class="chip" style="background:${valid(r) ? "#34c759" : "#ff453a"}">${valid(r) ? "✓" : "✗"}</span>`
+    : `<span class="chip" style="background:${scoreColor(r.score)}">${fmt(r.score)}</span>`).join("");
 }
 function renderNums() {
   const s = app.session;
+  if (isJudge()) {
+    const v = s.reps.filter(valid).length, no = s.reps.length - v;
+    $("reps").textContent = v; $("repsLbl").textContent = "válidas";
+    $("avg").textContent = no; $("avgLbl").textContent = "no rep"; $("avg").style.color = no ? "#ff453a" : "";
+    return;
+  }
+  $("repsLbl").textContent = "reps"; $("avgLbl").textContent = "média";
   $("reps").textContent = s ? s.reps.length : 0;
   const a = s ? s.average : null;
   $("avg").textContent = a == null ? "–" : fmt(a);
@@ -238,6 +267,14 @@ function renderRepCard() {
   const r = app.lastRep, show = r && performance.now() / 1000 < app.repShownUntil;
   $("repCard").classList.toggle("hidden", !show);
   if (!show) return;
+  if (isJudge()) {
+    $("repScore").textContent = valid(r) ? "✓" : "✗"; $("repScore").style.background = valid(r) ? "#34c759" : "#ff453a";
+    $("repTitle").textContent = valid(r) ? `Válida (${app.session.reps.filter(valid).length})` : "NO REP";
+    $("repTip").textContent = judgeTip(r);
+    const more = r.faults.filter(x => x.penalty >= 10).length - 1;
+    $("repMore").textContent = more > 0 ? `+${more} motivo${more > 1 ? "s" : ""}` : "";
+    return;
+  }
   $("repScore").textContent = fmt(r.score); $("repScore").style.background = scoreColor(r.score);
   $("repTitle").textContent = app.ex.timed ? `Bloco ${r.index} (5 s)` : `Repetição ${r.index}`;
   $("repTip").textContent = mainTip(r);
@@ -348,6 +385,10 @@ function finish() {
   };
 }
 function summaryHTML(set) {
+  if (set.judge) return `<p style="margin:0;color:#c7c7cf"><b style="color:#34c759">${set.valid} válida${set.valid === 1 ? "" : "s"}</b> de ${set.reps} tentativas · <b style="color:${set.reps - set.valid ? "#ff453a" : "#c7c7cf"}">${set.reps - set.valid} no rep</b></p>` +
+    `<div class="bars">${set.crit.map(c => `<div class="row"><span>${c.label}</span><div class="track"><div class="fill" style="width:${(c.score ?? 0) * 10}%;background:${scoreColor(c.score ?? 0)}"></div></div><b>${c.score == null ? "–" : fmt(c.score)}</b></div>`).join("")}</div>` +
+    `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:10px">${set.scores.map(s => `<span class="chip" style="background:${s >= 10 ? "#34c759" : "#ff453a"}">${s >= 10 ? "✓" : "✗"}</span>`).join("")}</div>` +
+    `<div class="tipbox"><b>Para a próxima série</b><br>${set.tip}</div>`;
   return `<p style="margin:0;color:#c7c7cf">${set.reps} repetições · média <b style="color:${scoreColor(set.avg)}">${fmt(set.avg)}</b></p>` +
     `<div class="bars">${set.crit.map(c => `<div class="row"><span>${c.label}</span><div class="track"><div class="fill" style="width:${(c.score ?? 0) * 10}%;background:${scoreColor(c.score ?? 0)}"></div></div><b>${c.score == null ? "–" : fmt(c.score)}</b></div>`).join("")}</div>` +
     `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:10px">${set.scores.map(s => `<span class="chip" style="background:${scoreColor(s)}">${fmt(s)}</span>`).join("")}</div>` +
@@ -374,7 +415,9 @@ function renderHistory() {
   const today = new Date().toDateString();
   const rows = h.filter(s => new Date(s.when).toDateString() === today).reverse();
   $("history").innerHTML = rows.length ? `<h2>Séries de hoje</h2>` + rows.map(s =>
-    `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:${scoreColor(s.avg)}">${fmt(s.avg)}</b><br>${s.reps} reps</span></div>`).join("") : "";
+    s.judge ? `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:#34c759">${s.valid}</b><br>de ${s.reps}</span></div>`
+    : `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:${scoreColor(s.avg)}">${fmt(s.avg)}</b><br>${s.reps} reps</span></div>`).join("") : "";
 }
 renderHistory();
 window.__app = app;    // usado pelos testes automáticos
+window.__test = { feed, startExercise, renderCrit, renderRepCard, drawGraph, finish, show: () => { $("start").classList.add("hidden"); $("live").classList.remove("hidden"); } };
