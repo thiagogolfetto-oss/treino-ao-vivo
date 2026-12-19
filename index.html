@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<title>Treino ao vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- tela inicial -->
+<section id="start" class="screen">
+  <div class="start-in">
+    <h1>Treino ao vivo</h1>
+    <p class="lead">Abra a câmera, apoie o celular e comece. O app reconhece o exercício, conta as repetições e dá nota para cada uma.</p>
+    <div class="field">
+      <span class="lbl">Exercício</span>
+      <select id="pick"></select>
+    </div>
+    <div class="field">
+      <span class="lbl">Câmera</span>
+      <div class="seg" id="facing">
+        <button data-v="environment" class="on">Traseira</button>
+        <button data-v="user">Frontal</button>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="voice" checked> Falar as notas e os avisos</label>
+    <button id="go" class="big">Abrir câmera</button>
+    <label class="link">ou testar com um vídeo do celular <input type="file" id="file" accept="video/*" hidden></label>
+    <ul class="tips">
+      <li>Celular no chão ou num banco, a uns 2 a 3 metros, com o corpo inteiro na tela.</li>
+      <li>Agachamento, desenvolvimento e elevação lateral: de frente. Terra, stiff, rosca, remada, afundo, prancha e flexão: de lado.</li>
+      <li>No automático, o app trava no exercício depois de 1 ou 2 repetições e já conta essas.</li>
+    </ul>
+    <p id="status" class="status"></p>
+    <div id="history"></div>
+  </div>
+</section>
+
+<!-- tela ao vivo -->
+<section id="live" class="screen hidden">
+  <canvas id="view"></canvas>
+  <video id="cam" playsinline muted></video>
+  <header id="top">
+    <div class="ex">
+      <div id="exName">Procurando o exercício…</div>
+      <div id="exSub" class="sub">Faça uma ou duas repetições</div>
+    </div>
+    <div class="nums">
+      <div class="num"><b id="reps">0</b><span>reps</span></div>
+      <div class="num"><b id="avg">–</b><span>média</span></div>
+    </div>
+  </header>
+  <div id="chips"></div>
+  <div id="crit"></div>
+  <div id="cue" class="hidden"></div>
+  <div id="repCard" class="hidden">
+    <div id="repScore"></div>
+    <div class="rc-t"><div id="repTitle"></div><div id="repTip"></div><div id="repMore"></div></div>
+  </div>
+  <div id="graphBox"><span id="graphLbl">Movimento</span><canvas id="graph"></canvas></div>
+  <nav id="bar">
+    <button id="bSwitch">Trocar</button>
+    <button id="bEnd" class="primary">Encerrar série</button>
+    <button id="bFlip">Virar câmera</button>
+  </nav>
+  <div id="sheet" class="hidden"></div>
+</section>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
