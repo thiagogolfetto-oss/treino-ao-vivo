@@ -10,8 +10,8 @@ const MODEL = LOCAL ? "./vendor/pose_landmarker_lite.task"
   : "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
 
 const $ = id => document.getElementById(id);
-const COLORS = { verde: "#34c759", vermelho: "#ff453a", cinza: "#8e8e93" };
-const scoreColor = s => (s >= 8 ? "#34c759" : s >= 5 ? "#ffb340" : "#ff453a");
+const COLORS = { verde: "#ccff00", vermelho: "#ff5500", cinza: "#8e8e93" };
+const scoreColor = s => (s >= 8 ? "#ccff00" : s >= 5 ? "#ffb340" : "#ff5500");
 const fmt = s => (Math.abs(s - Math.round(s)) < 0.05 ? String(Math.round(s)) : s.toFixed(1).replace(".", ","));
 const EDGES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [27, 29], [29, 31], [27, 31], [28, 30], [30, 32], [28, 32]];
 // gráfico: rótulo e faixa-alvo (agachamento: coxa paralela)
@@ -207,7 +207,7 @@ function drawFrame(src, sw, sh, pose, res, mirror) {
   ctx.drawImage(src, ox, oy, dw, dh);
   if (pose) {
     const bad = app.session && app.session.inRep && critNow.some(c => c.status === "vermelho");
-    const col = bad ? "#ff453a" : "#7fd3ff";
+    const col = bad ? "#ff5500" : "#ccff00";
     const P = i => [ox + pose.raw[i].x * dw, oy + pose.raw[i].y * dh];
     ctx.lineWidth = Math.max(3, W / 200); ctx.strokeStyle = col; ctx.lineCap = "round";
     for (const [a, b] of EDGES) {
@@ -235,7 +235,7 @@ function renderCrit(res) {
 function renderChips() {
   const reps = app.session ? app.session.reps : [];
   $("chips").innerHTML = reps.slice(-14).map(r => isJudge()
-    ? `<span class="chip" style="background:${valid(r) ? "#34c759" : "#ff453a"}">${valid(r) ? "✓" : "✗"}</span>`
+    ? `<span class="chip" style="background:${valid(r) ? "#ccff00" : "#ff5500"}">${valid(r) ? "✓" : "✗"}</span>`
     : `<span class="chip" style="background:${scoreColor(r.score)}">${fmt(r.score)}</span>`).join("");
 }
 function renderNums() {
@@ -243,7 +243,7 @@ function renderNums() {
   if (isJudge()) {
     const v = s.reps.filter(valid).length, no = s.reps.length - v;
     $("reps").textContent = v; $("repsLbl").textContent = "válidas";
-    $("avg").textContent = no; $("avgLbl").textContent = "no rep"; $("avg").style.color = no ? "#ff453a" : "";
+    $("avg").textContent = no; $("avgLbl").textContent = "no rep"; $("avg").style.color = no ? "#ff5500" : "";
     return;
   }
   $("repsLbl").textContent = "reps"; $("avgLbl").textContent = "média";
@@ -268,7 +268,7 @@ function renderRepCard() {
   $("repCard").classList.toggle("hidden", !show);
   if (!show) return;
   if (isJudge()) {
-    $("repScore").textContent = valid(r) ? "✓" : "✗"; $("repScore").style.background = valid(r) ? "#34c759" : "#ff453a";
+    $("repScore").textContent = valid(r) ? "✓" : "✗"; $("repScore").style.background = valid(r) ? "#ccff00" : "#ff5500";
     $("repTitle").textContent = valid(r) ? `Válida (${app.session.reps.filter(valid).length})` : "NO REP";
     $("repTip").textContent = judgeTip(r);
     const more = r.faults.filter(x => x.penalty >= 10).length - 1;
@@ -295,7 +295,7 @@ function drawGraph(tNow) {
   if (band) {   // faixa "meta" (ex.: coxa paralela)
     const y0 = Y(ex[band[1]]), y1 = Y(lo);
     gx.fillStyle = "rgba(52,199,89,.22)"; gx.fillRect(0, y0, W, y1 - y0);
-    gx.fillStyle = "#34c759"; gx.font = `${11 * d}px Inter,sans-serif`; gx.fillText("meta", W - 36 * d, y1 - 4 * d);
+    gx.fillStyle = "#ccff00"; gx.font = `${11 * d}px Inter,sans-serif`; gx.fillText("meta", W - 36 * d, y1 - 4 * d);
   }
   for (const r of app.session.reps) {     // cada repetição pintada pela nota
     if (r.tEnd < tNow - 10) continue;
@@ -385,9 +385,9 @@ function finish() {
   };
 }
 function summaryHTML(set) {
-  if (set.judge) return `<p style="margin:0;color:#c7c7cf"><b style="color:#34c759">${set.valid} válida${set.valid === 1 ? "" : "s"}</b> de ${set.reps} tentativas · <b style="color:${set.reps - set.valid ? "#ff453a" : "#c7c7cf"}">${set.reps - set.valid} no rep</b></p>` +
+  if (set.judge) return `<p style="margin:0;color:#c7c7cf"><b style="color:#ccff00">${set.valid} válida${set.valid === 1 ? "" : "s"}</b> de ${set.reps} tentativas · <b style="color:${set.reps - set.valid ? "#ff5500" : "#c7c7cf"}">${set.reps - set.valid} no rep</b></p>` +
     `<div class="bars">${set.crit.map(c => `<div class="row"><span>${c.label}</span><div class="track"><div class="fill" style="width:${(c.score ?? 0) * 10}%;background:${scoreColor(c.score ?? 0)}"></div></div><b>${c.score == null ? "–" : fmt(c.score)}</b></div>`).join("")}</div>` +
-    `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:10px">${set.scores.map(s => `<span class="chip" style="background:${s >= 10 ? "#34c759" : "#ff453a"}">${s >= 10 ? "✓" : "✗"}</span>`).join("")}</div>` +
+    `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:10px">${set.scores.map(s => `<span class="chip" style="background:${s >= 10 ? "#ccff00" : "#ff5500"}">${s >= 10 ? "✓" : "✗"}</span>`).join("")}</div>` +
     `<div class="tipbox"><b>Para a próxima série</b><br>${set.tip}</div>`;
   return `<p style="margin:0;color:#c7c7cf">${set.reps} repetições · média <b style="color:${scoreColor(set.avg)}">${fmt(set.avg)}</b></p>` +
     `<div class="bars">${set.crit.map(c => `<div class="row"><span>${c.label}</span><div class="track"><div class="fill" style="width:${(c.score ?? 0) * 10}%;background:${scoreColor(c.score ?? 0)}"></div></div><b>${c.score == null ? "–" : fmt(c.score)}</b></div>`).join("")}</div>` +
@@ -415,7 +415,7 @@ function renderHistory() {
   const today = new Date().toDateString();
   const rows = h.filter(s => new Date(s.when).toDateString() === today).reverse();
   $("history").innerHTML = rows.length ? `<h2>Séries de hoje</h2>` + rows.map(s =>
-    s.judge ? `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:#34c759">${s.valid}</b><br>de ${s.reps}</span></div>`
+    s.judge ? `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:#ccff00">${s.valid}</b><br>de ${s.reps}</span></div>`
     : `<div class="hrow"><span><b>${s.name}</b><br>${s.tip}</span><span style="text-align:right"><b style="color:${scoreColor(s.avg)}">${fmt(s.avg)}</b><br>${s.reps} reps</span></div>`).join("") : "";
 }
 renderHistory();

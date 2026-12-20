@@ -1,0 +1,13 @@
+{
+  "name": "Meu Fiscal de Treino",
+  "short_name": "Meu Fiscal",
+  "description": "Só conta a repetição que vale.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#111417",
+  "theme_color": "#111417",
+  "icons": [
+    {"src": "img/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
